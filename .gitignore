@@ -3,3 +3,7 @@ group-tabs.zip
 node_modules/
 .gstack/
 .serena/
+.impeccable/
+native-host/run-host.sh
+.claude/*
+!.claude/CLAUDE.md

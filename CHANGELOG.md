@@ -2,6 +2,26 @@
 
 All notable changes to Group Tabs are documented here.
 
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- Claude Code as AI provider: runs the local `claude -p` through a native messaging host (`npm run install-host`) and sorts all windows in one run, including groups made by hand.
+- “Undo last AI grouping” restores tab order, groups, names and colors after a Claude run.
+- Hints for the AI: standing ones in Settings, one-time ones in the popup. They work with every provider except the offline classifier.
+- Optional sorting inside groups by when each tab was last used, and optional age labels in tab titles (`4hr - Page title`).
+
+### Changed
+
+- Needs Chrome 140 or newer, and asks for the `nativeMessaging` and `scripting` permissions. Access to all sites is requested only when age labels are switched on.
+- The manifest has a fixed key, so an unpacked copy has the same extension ID everywhere. An unpacked copy loaded before this version counts as a different extension: its settings and saved sessions do not carry over.
+
+### Fixed
+
+- Closing the popup no longer aborts a running AI grouping.
+- Grouping keeps tabs in the window it started in, even if you switch windows while it runs.
+- AI grouping of one window leaves tabs alone that you moved to another group, window or page while it was running. A Claude run over all windows skips tabs you closed, pinned or navigated meanwhile.
+
 ## [0.3.0] - 2026-08-23
 
 ### Added

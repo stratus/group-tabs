@@ -35,6 +35,10 @@ function plural(count, word) {
 
 function groupResult(result) {
   if (result.error) return result.error;
+  if (result.allWindows && result.grouped) {
+    const loose = result.skipped ? ` Left ${plural(result.skipped, "tab")} loose.` : "";
+    return `Sorted ${plural(result.grouped, "tab")} into ${plural(result.groups, "group")} across all windows.${loose}`;
+  }
   if (!result.eligible) return "No eligible loose tabs in this window.";
   if (!result.grouped) return `Nothing grouped. Left ${plural(result.skipped, "tab")} loose.`;
   const skipped = result.skipped ? ` Left ${plural(result.skipped, "single-site tab")} loose.` : "";
@@ -67,14 +71,28 @@ function runGroup(mode) {
     done = true;
     $("group").disabled = $("ai").disabled = false;
     setStatus(groupResult(message));
+    if (message.canUndo) $("undoAI").hidden = false;
     refreshSummary();
     port.disconnect();
   });
-  port.postMessage({ mode });
+  port.postMessage(mode === "ai" ? { mode, hints: $("hint").value.trim(), allWindows: true } : { mode });
 }
 
 $("group").onclick = () => runGroup("domain");
 $("ai").onclick = () => runGroup("ai");
+$("hint").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !$("ai").disabled) $("ai").click();
+});
+
+$("undoAI").onclick = async () => {
+  $("undoAI").disabled = true;
+  setStatus("Restoring previous groups…", true);
+  const result = await send({ action: "undoAI" });
+  $("undoAI").disabled = false;
+  $("undoAI").hidden = !result.error;
+  setStatus(result.error ?? `Put ${plural(result.restored, "tab")} back where they were.`);
+  refreshSummary();
+};
 
 $("save").onclick = async () => {
   const name = $("saveName").value.trim() || new Date().toLocaleString();
@@ -211,7 +229,10 @@ $("settings").onclick = () => chrome.runtime.openOptionsPage();
 const openAiLink = $("openAiSettings");
 if (openAiLink) openAiLink.onclick = (e) => { e.preventDefault(); chrome.runtime.openOptionsPage(); };
 
-send({ action: "aiStatus" }).then(({ ai, hasTabGroups }) => {
+send({ action: "aiStatus" }).then(({ ai, activeProvider, canUndoAI, hasTabGroups }) => {
+  if (activeProvider === "claude") $("ai").textContent = "Organize all windows with Claude";
+  $("hintRow").hidden = !ai || activeProvider === "local"; // the offline classifier cannot follow hints
+  $("undoAI").hidden = !canUndoAI;
   $("ai").hidden = !ai;
   $("aiUnavailable").hidden = ai;
   if ($("noTabGroupsNotice")) $("noTabGroupsNotice").hidden = hasTabGroups;

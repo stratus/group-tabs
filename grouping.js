@@ -26,7 +26,7 @@ export function domainName(url) {
 // Custom/invented categories get 📁 unless the model already produced its own emoji.
 export function formatTitle(mode, name) {
   if (mode !== "ai") return name;
-  const icon = CATEGORY_ICONS[name] ?? (/^[\p{L}\p{N}]/u.test(name) ? "📁" : "");
+  const icon = (Object.hasOwn(CATEGORY_ICONS, name) && CATEGORY_ICONS[name]) || (/^[\p{L}\p{N}]/u.test(name) ? "📁" : "");
   return `${icon} ${name}`.trim();
 }
 
@@ -46,4 +46,10 @@ export function byDomain(tabs) {
     (out[name] ??= []).push(t.id);
   }
   return out;
+}
+
+// "💻 Auth Migration" and "auth migration" are the same group: AI runs may change the emoji.
+export function bareName(title) {
+  const raw = String(title ?? "").trim();
+  return raw.replace(/^[^\p{L}\p{N}]+/u, "").toLowerCase() || raw;
 }

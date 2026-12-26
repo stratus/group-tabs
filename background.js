@@ -1,24 +1,69 @@
-import { byDomain, domainName, formatTitle, groupAction, CATEGORIES } from "./grouping.js";
+import { bareName, byDomain, domainName, formatTitle, groupAction, CATEGORIES } from "./grouping.js";
 import { classifyTabs, getAIConfig, resolveActiveProvider, testProviderConnection } from "./ai-providers.js";
+import { inSplit, startRecency, syncRecency, withTabStrip } from "./recency-sync.js";
+import { stripAge } from "./recency.js";
 
 const COLORS = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
+const MOVE_ATTEMPTS = 3;
+const AI_BUSY = "AI grouping is already running. It continues when the popup closes.";
 
 // Browser compatibility checks
 const hasTabGroups = typeof chrome.tabGroups !== "undefined";
 const TAB_GROUP_ID_NONE = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
 
+// Age labels run a script in web pages. Neither saved API keys nor our messages are for that side.
+const storageLocked = Promise.all(
+  [chrome.storage.sync, chrome.storage.local].map((area) => area.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }))
+);
+storageLocked.catch(console.error);
+const fromOwnPage = (sender) => !!sender?.url?.startsWith(chrome.runtime.getURL(""));
+
 // Long-lived port for grouping so we can stream progress to the popup.
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== "group") return;
+  if (port.name !== "group" || !fromOwnPage(port.sender)) return;
+  // The popup closes as soon as it loses focus; the run must carry on without it.
+  let open = true;
+  port.onDisconnect.addListener(() => {
+    open = false;
+  });
+  const post = (message) => {
+    if (open) port.postMessage(message);
+  };
   port.onMessage.addListener(async (msg) => {
     try {
-      const result = await group(msg, (text) => port.postMessage({ progress: text }));
-      port.postMessage({ done: true, ...result });
+      const result = await runFromPopup(msg, (text) => post({ progress: text }));
+      post({ done: true, ...result });
     } catch (e) {
-      port.postMessage({ done: true, error: e.message });
+      post({ done: true, error: e.message });
     }
   });
 });
+
+let aiRunning = false;
+async function oneAIRun(work) {
+  if (aiRunning) return { error: AI_BUSY };
+  aiRunning = true;
+  try {
+    return await work();
+  } finally {
+    aiRunning = false;
+  }
+}
+
+async function runFromPopup(msg, onProgress) {
+  if (msg.mode !== "ai") return group(msg, onProgress);
+  return oneAIRun(async () => {
+    // Claude sorts every window; the other providers keep to loose tabs and groups we created
+    const provider = await resolveActiveProvider(await getAIConfig());
+    const result = await (provider === "claude" && msg.allWindows
+      ? groupAllWindows(msg, onProgress)
+      : group(msg, onProgress));
+    syncRecency().catch(console.error); // not awaited: slow pages must not delay the result
+    return result;
+  });
+}
+
+startRecency(storageLocked);
 
 chrome.commands.onCommand.addListener((command) => {
   if (command === "group-tabs") group({ mode: "domain" }, () => {});
@@ -52,8 +97,7 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 
   const groupId = await chrome.tabs.group({ tabIds: [tabId, ...siblings.map((t) => t.id)] });
   await chrome.tabGroups.update(groupId, { title: name, color: COLORS[Math.floor(Math.random() * COLORS.length)] });
-  const { ownGroups = [] } = await chrome.storage.session.get("ownGroups");
-  await chrome.storage.session.set({ ownGroups: [...ownGroups, groupId] });
+  await rememberOwnGroups([groupId]);
 });
 
 // --- Auto-organize on idle: sweep ungrouped tabs while the user is away ---
@@ -79,7 +123,9 @@ async function runIdleOrganize() {
   let fallback = false;
   try {
     if (loose.length) {
-      result = await group({ mode: idleMode, includeSingletons: true }, () => {});
+      const run = () => group({ mode: idleMode, includeSingletons: true }, () => {});
+      result = await (idleMode === "ai" ? oneAIRun(run) : run());
+      if (result.error === AI_BUSY) return result;
       if (result.error && idleMode === "ai") {
         result = await group({ mode: "domain", includeSingletons: true }, () => {});
         fallback = true;
@@ -204,9 +250,11 @@ const handlers = {
   runIdleOrganize,
   aiStatus,
   testAIProvider,
+  undoAI,
 };
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!fromOwnPage(sender)) return;
   const handler = Object.hasOwn(handlers, msg.action) ? handlers[msg.action] : undefined;
   if (!handler) {
     sendResponse({ error: `Unsupported action: ${msg.action}. Reload the extension.` });
@@ -220,7 +268,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
 // mode "domain": instant, only ungrouped tabs. mode "ai": also regroups groups WE created
 // (tracked in storage.session) — manual groups and pinned tabs are never touched.
-async function group({ mode, includeSingletons = false }, onProgress) {
+async function group({ mode, includeSingletons = false, hints }, onProgress) {
   if (!hasTabGroups) {
     return { error: "Tab groups are not supported by this browser (e.g. Arc)." };
   }
@@ -236,10 +284,13 @@ async function group({ mode, includeSingletons = false }, onProgress) {
 
   let assignment;
   if (mode === "ai") {
+    const groupTitles = new Map(
+      (await chrome.tabGroups.query({ windowId: tabs[0].windowId })).map((g) => [g.id, g.title])
+    );
     onProgress("Checking AI provider…");
     const keepalive = setInterval(chrome.runtime.getPlatformInfo, 20_000);
     try {
-      assignment = await classifyTabs(tabs, onProgress);
+      assignment = await classifyTabs(tabs.map(withoutAge), onProgress, { hints, groupTitles });
     } catch (e) {
       return { error: e.message || "AI classification failed" };
     } finally {
@@ -249,42 +300,230 @@ async function group({ mode, includeSingletons = false }, onProgress) {
     assignment = byDomain(tabs);
   }
 
-  let grouped = 0;
-  let groups = 0;
-  const newIds = [];
-  // existing groups by title — same-name tabs join them instead of duplicating
-  // (reversed so with duplicate titles the oldest group wins, deterministically)
-  const existing = await chrome.tabGroups.query({ windowId: tabs[0].windowId });
-  const byTitle = new Map(existing.reverse().map((g) => [g.title, g.id]));
+  const { windowId } = tabs[0];
+  const { grouped, groups, newIds, failure } = await withTabStrip(async () => {
+    const same = (tab, old) => tab.url === old.url && tab.groupId === old.groupId;
+    const now = unchanged(tabs, await chrome.tabs.query({ windowId, pinned: false }), same);
+    return arrangeWindow(windowId, assignment, now, { mode, includeSingletons });
+  });
+  await rememberOwnGroups(newIds);
+  // that undo record is now out of date: using it would also throw away this run
+  if (mode === "ai" && grouped) await chrome.storage.session.remove("aiUndo");
+  if (!grouped && failure) return { error: `Chrome could not move the tabs: ${failure}` };
+  return { grouped, groups, mode, eligible: tabs.length, skipped: Math.max(0, tabs.length - grouped) };
+}
+
+// AI runs can take minutes. Of the tabs that were classified, keep those that are still the same.
+function unchanged(before, now, same) {
+  const old = new Map(before.map((tab) => [tab.id, tab]));
+  return now.filter((tab) => old.has(tab.id) && same(tab, old.get(tab.id)));
+}
+
+// Moves the tabs of one window into groups. A category joins the group that already has its name.
+// takeOver: the run may also rename groups, and take a tab out of a group it no longer belongs to.
+async function arrangeWindow(windowId, assignment, tabs, { mode, includeSingletons = false, takeOver = false }) {
+  const result = { grouped: 0, groups: 0, newIds: [] };
+  const present = new Map(tabs.map((tab) => [tab.id, tab]));
+  const key = mode === "ai" ? bareName : (title) => title;
+  // reversed so with duplicate titles the oldest group wins, deterministically
+  const existing = new Map((await chrome.tabGroups.query({ windowId })).reverse().map((g) => [key(g.title), g.id]));
   // shuffle: random colors each run, no repeats until all 9 are used
   const colors = COLORS.map((c) => [Math.random(), c]).sort((a, b) => a[0] - b[0]).map(([, c]) => c);
-  for (const [name, tabIds] of Object.entries(assignment)) {
+
+  const hasGroup = ({ name }) => existing.has(key(formatTitle(mode, name)));
+  const used = new Set();
+  for (const { name, borrowed, ...category } of keepSplitsTogether(assignment, present, hasGroup)) {
     const title = formatTitle(mode, name);
-    const existingId = byTitle.get(title);
-    if (!groupAction(existingId, tabIds.length, includeSingletons)) continue;
-    let groupId;
-    try {
-      groupId = await chrome.tabs.group(existingId !== undefined ? { tabIds, groupId: existingId } : { tabIds });
-    } catch {
-      // existing group emptied mid-loop and auto-removed — create fresh
-      if (!groupAction(undefined, tabIds.length, includeSingletons)) continue;
+    let { tabIds } = category;
+    let existingId = existing.get(key(title));
+    for (let attempt = 1; tabIds.length; attempt++) {
       try {
-        groupId = await chrome.tabs.group({ tabIds });
-      } catch {
-        continue; // tab closed mid-run — skip this group, keep the rest going
+        const count = tabIds.filter((id) => !borrowed.has(id)).length;
+        if (!groupAction(existingId, count, includeSingletons)) {
+          if (takeOver && present.get(tabIds[0]).groupId !== TAB_GROUP_ID_NONE) await chrome.tabs.ungroup(tabIds);
+          break;
+        }
+        // without a windowId Chrome would pull the tabs into whichever window has focus
+        const groupId = await chrome.tabs.group(
+          existingId !== undefined ? { tabIds, groupId: existingId } : { tabIds, createProperties: { windowId } }
+        );
+        if (groupId !== existingId) {
+          await chrome.tabGroups.update(groupId, { title, color: colors[result.newIds.length % colors.length] });
+          result.newIds.push(groupId);
+          if (mode === "ai") existing.set(key(title), groupId); // "Mail" and "📬 mail" are one group
+        } else if (takeOver && !used.has(groupId)) await chrome.tabGroups.update(groupId, { title });
+        used.add(groupId);
+        result.grouped += tabIds.length;
+        result.groups = used.size;
+        break;
+      } catch (e) {
+        if (attempt === MOVE_ATTEMPTS) {
+          console.warn(`Could not group "${title}":`, e);
+          result.failure = e.message;
+          break;
+        }
+        // A tab was closed, the group lost its last tab, or the user is dragging a tab: look again.
+        if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 500));
+        const here = new Set((await chrome.tabs.query({ windowId, pinned: false })).map((tab) => tab.id));
+        tabIds = tabIds.filter((id) => here.has(id));
+        if (!(await chrome.tabGroups.query({ windowId })).some((g) => g.id === existingId)) existingId = undefined;
       }
     }
-    if (groupId !== existingId) {
-      await chrome.tabGroups.update(groupId, { title, color: colors[newIds.length % colors.length] });
-      newIds.push(groupId);
-    }
-    grouped += tabIds.length;
-    groups++;
   }
-  // prune ids of groups that no longer exist so the list can't grow unbounded
-  const live = new Set((await chrome.tabGroups.query({})).map((g) => g.id));
-  await chrome.storage.session.set({ ownGroups: [...own, ...newIds].filter((id) => live.has(id)) });
-  return { grouped, groups, mode, eligible: tabs.length, skipped: Math.max(0, tabs.length - grouped) };
+  return result;
+}
+
+// Chrome groups the two halves of a split view together, so both go to the larger of their categories,
+// or if equal to the one that has a group already.
+// There, the other half is "borrowed": it does not count towards the two tabs that a group needs.
+function keepSplitsTogether(assignment, present, hasGroup) {
+  const plan = Object.entries(assignment).map(([name, ids]) => ({
+    name,
+    tabIds: ids.filter((id) => present.has(id)),
+    borrowed: new Set(),
+  }));
+  const homes = new Map(); // splitViewId -> category
+  const bestFirst = (a, b) => b.tabIds.length - a.tabIds.length || hasGroup(b) - hasGroup(a);
+  for (const category of [...plan].sort(bestFirst)) {
+    for (const tab of category.tabIds.map((id) => present.get(id)).filter(inSplit)) {
+      if (!homes.has(tab.splitViewId)) homes.set(tab.splitViewId, category);
+    }
+  }
+  for (const category of plan) {
+    category.tabIds = category.tabIds.filter((id) => {
+      const home = homes.get(present.get(id).splitViewId) ?? category;
+      if (home !== category) home.borrowed.add(id);
+      return home === category;
+    });
+  }
+  for (const { tabIds, borrowed } of plan) tabIds.push(...borrowed);
+  return plan;
+}
+
+// Also prunes groups that no longer exist so the list can't grow unbounded.
+let ownGroupsQueue = Promise.resolve();
+function rememberOwnGroups(newIds) {
+  ownGroupsQueue = ownGroupsQueue
+    .then(async () => {
+      const { ownGroups = [] } = await chrome.storage.session.get("ownGroups");
+      const live = new Set((await chrome.tabGroups.query({})).map((g) => g.id));
+      await chrome.storage.session.set({ ownGroups: [...ownGroups, ...newIds].filter((id) => live.has(id)) });
+    })
+    .catch(console.error);
+  return ownGroupsQueue;
+}
+
+const withoutAge = (tab) => ({ ...tab, title: stripAge(tab.title ?? "") });
+
+const sortableTabs = async () =>
+  (await chrome.tabs.query({ windowType: "normal", pinned: false })).filter(
+    (tab) => !tab.incognito && tab.url?.startsWith("http")
+  );
+
+// One classification for every window, including groups made by hand. Tabs stay in their window.
+async function groupAllWindows({ hints }, onProgress) {
+  if (!hasTabGroups) return { error: "Tab groups are not supported by this browser (e.g. Arc)." };
+  const before = await sortableTabs();
+  if (!before.length) return { grouped: 0, groups: 0, mode: "ai", eligible: 0, skipped: 0 };
+  const used = new Set(before.map((tab) => tab.groupId)); // leaves out groups in incognito windows
+  const groupTitles = new Map(
+    (await chrome.tabGroups.query({})).filter((g) => used.has(g.id)).map((g) => [g.id, g.title])
+  );
+
+  let assignment;
+  try {
+    assignment = await classifyTabs(before, onProgress, { hints, groupTitles });
+  } catch (e) {
+    return { error: e.message || "AI classification failed" };
+  }
+
+  onProgress("Arranging groups…");
+  let grouped = 0;
+  let groups = 0;
+  let failure;
+  await withTabStrip(async () => {
+    const now = unchanged(before, await sortableTabs(), (tab, old) => tab.url === old.url);
+    if (!now.length) return; // nothing will change, so keep the undo record of the last run
+    await saveUndo();
+    for (const windowId of new Set(now.map((tab) => tab.windowId))) {
+      const tabs = now.filter((tab) => tab.windowId === windowId);
+      const result = await arrangeWindow(windowId, assignment, tabs, { mode: "ai", takeOver: true });
+      await rememberOwnGroups(result.newIds);
+      grouped += result.grouped;
+      groups += result.groups;
+      failure ??= result.failure;
+    }
+  });
+  if (!grouped && failure) return { error: `Chrome could not move the tabs: ${failure}`, canUndo: await canUndoAI() };
+  return {
+    grouped,
+    groups,
+    mode: "ai",
+    allWindows: true,
+    canUndo: await canUndoAI(),
+    eligible: before.length,
+    skipped: Math.max(0, before.length - grouped),
+  };
+}
+
+const canUndoAI = async () => !!(await chrome.storage.session.get("aiUndo")).aiUndo;
+
+// Everything needed to put all windows back: tab order plus each group's look and members.
+async function saveUndo() {
+  const tabs = (await chrome.tabs.query({ windowType: "normal", pinned: false })).filter((tab) => !tab.incognito);
+  const windows = {};
+  for (const tab of [...tabs].sort((a, b) => a.index - b.index)) (windows[tab.windowId] ??= []).push(tab.id);
+  const { ownGroups = [] } = await chrome.storage.session.get("ownGroups");
+  const groups = (await chrome.tabGroups.query({}))
+    .map(({ id, windowId, title, color, collapsed }) => ({
+      windowId,
+      title,
+      color,
+      collapsed,
+      own: ownGroups.includes(id),
+      tabIds: tabs.filter((tab) => tab.groupId === id).map((tab) => tab.id),
+    }))
+    .filter((g) => g.tabIds.length);
+  await chrome.storage.session.set({ aiUndo: { windows, groups } });
+}
+
+async function undoAI() {
+  if (aiRunning) return { error: "Wait for AI grouping to finish first." };
+  return withTabStrip(restoreBeforeAI);
+}
+
+async function restoreBeforeAI() {
+  const { aiUndo } = await chrome.storage.session.get("aiUndo");
+  if (!aiUndo) return { error: "Nothing to undo." };
+  const here = new Map((await chrome.tabs.query({ pinned: false })).map((tab) => [tab.id, tab]));
+  const inWindow = (ids, windowId) => ids.filter((id) => here.get(id)?.windowId === windowId);
+
+  let restored = 0;
+  const ownIds = [];
+  for (const [key, order] of Object.entries(aiUndo.windows)) {
+    const windowId = Number(key);
+    const tabIds = inWindow(order, windowId);
+    if (!tabIds.length) continue;
+    const groupedIds = tabIds.filter((id) => here.get(id).groupId !== TAB_GROUP_ID_NONE);
+    if (groupedIds.length) await chrome.tabs.ungroup(groupedIds);
+    const now = (await chrome.tabs.query({ windowId })).sort((a, b) => a.index - b.index);
+    const current = now.map((tab) => tab.id).filter((id) => tabIds.includes(id));
+    // only when needed, because moving one half of a split view ends the split
+    if (current.join() !== tabIds.join()) {
+      await chrome.tabs.move(tabIds, { windowId, index: now.filter((tab) => tab.pinned).length });
+    }
+    for (const g of aiUndo.groups.filter((candidate) => candidate.windowId === windowId)) {
+      const members = inWindow(g.tabIds, windowId);
+      if (!members.length) continue;
+      const groupId = await chrome.tabs.group({ tabIds: members, createProperties: { windowId } });
+      await chrome.tabGroups.update(groupId, { title: g.title, color: g.color, collapsed: g.collapsed });
+      if (g.own) ownIds.push(groupId);
+    }
+    restored += tabIds.length;
+  }
+  await rememberOwnGroups(ownIds);
+  await chrome.storage.session.remove("aiUndo");
+  return { restored };
 }
 
 async function aiStatus() {
@@ -303,6 +542,7 @@ async function aiStatus() {
       activeProvider,
       builtinAvailable,
       hasTabGroups,
+      canUndoAI: await canUndoAI(),
     };
   } catch {
     return { ai: false, activeProvider: "none", builtinAvailable: false, hasTabGroups };

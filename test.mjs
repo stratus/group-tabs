@@ -41,6 +41,7 @@ const looseTabs = [
 
 globalThis.chrome = {
   runtime: {
+    getURL: (path) => `chrome-extension://self/${path}`,
     onConnect: event(),
     onInstalled: event(),
     onMessage: event((listener) => {
@@ -48,7 +49,7 @@ globalThis.chrome = {
     }),
   },
   commands: { onCommand: event() },
-  windows: { getLastFocused: async () => ({ id: 1 }) },
+  windows: { getLastFocused: async () => ({ id: 1 }), onFocusChanged: event() },
   idle: {
     setDetectionInterval() {},
     onStateChanged: event((listener) => {
@@ -57,6 +58,8 @@ globalThis.chrome = {
   },
   tabs: {
     onUpdated: event(),
+    onActivated: event(),
+    onReplaced: event(),
     query: async () => looseTabs,
     group: async (options) => {
       groupCalls.push(options);
@@ -75,11 +78,13 @@ globalThis.chrome = {
     },
   },
   storage: {
-    local: { get: async () => ({ idleMode: "domain" }), set: async (value) => { localWrite = value; } },
+    onChanged: event(),
+    local: { setAccessLevel: async () => {}, get: async () => ({ idleMode: "domain" }), set: async (value) => { localWrite = value; } },
     session: { get: async () => ({ ownGroups: [] }), set: async () => {} },
-    sync: { get: async () => ({ geminiApiKey: "test-key" }), set: async () => {} },
+    sync: { setAccessLevel: async () => {}, get: async () => ({ geminiApiKey: "test-key" }), set: async () => {} },
   },
-  alarms: { get: async () => null, create() {}, onAlarm: event() },
+  permissions: { onAdded: event() },
+  alarms: { get: async () => null, create() {}, clear: async () => true, onAlarm: event() },
 };
 
 await import("./background.js");
@@ -93,7 +98,7 @@ assert.deepStrictEqual(
 
 groups.splice(0, groups.length, { id: 7, title: "Research", color: "blue", collapsed: false });
 for (const tab of looseTabs) tab.groupId = 7;
-const request = (message) => new Promise((resolve) => messageListener(message, null, resolve));
+const request = (message) => new Promise((resolve) => messageListener(message, { url: "chrome-extension://self/popup.html" }, resolve));
 const ungrouped = await request({ action: "ungroupAll" });
 assert.deepStrictEqual(ungroupCalls, [[10, 11]], "ungroup all targets the current window groups");
 assert.deepStrictEqual(ungrouped.groups, [

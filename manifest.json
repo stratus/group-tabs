@@ -1,9 +1,11 @@
 {
   "manifest_version": 3,
   "name": "Group Tabs",
-  "version": "0.3.0",
-  "description": "Auto-group tabs by domain or AI (built-in model, Gemini API, OpenAI, or Ollama). Save and restore groups.",
-  "permissions": ["tabs", "tabGroups", "storage", "alarms", "idle"],
+  "version": "0.4.0",
+  "description": "Auto-group tabs by domain or AI (Claude Code, built-in model, Gemini, OpenAI, or Ollama). Save and restore groups.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsm3ged0z39Nd7MKbTSX4hsYoXesLNKeJM87ZKHJeEh9eoD1MK9i3kW0lVRGdOwbcsJ9ZeYf6y8n6lhlTorgFGhLuqYzJE2VkjLLmo9zxf69IQu8iKDgq+SRr/WgWZplAK5SECIneLdAJmRdpTxc5p28uxS0fV7uKony1V1Ptu57U5FbIcyhHmFD/b41oUjW8zGdCSFPvuvTJClIJZzCiTLlrEn+M8i/Rco0xs/SpizwfWrpyvAa7jJVM1GSOfIrFNUZ6dyazOuurQgTHZlUMU5w46+xNF6iSL28PrLvXSqD3b3AyC3YUELUxIp4q30qrdguq+blUrIRrHgkFwV2NUwIDAQAB",
+  "minimum_chrome_version": "140",
+  "permissions": ["tabs", "tabGroups", "storage", "alarms", "idle", "nativeMessaging", "scripting"],
   "host_permissions": [
     "https://generativelanguage.googleapis.com/*",
     "https://api.openai.com/*",
@@ -13,7 +15,8 @@
     "http://127.0.0.1/*"
   ],
   "optional_host_permissions": [
-    "https://*/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "background": {
     "service_worker": "background.js",

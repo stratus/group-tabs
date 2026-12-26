@@ -8,13 +8,17 @@
 ## Build the zip
 
 ```sh
-zip -FS -r group-tabs.zip manifest.json background.js ai-providers.js local-classifier.js grouping.js \
+zip -FS -r group-tabs.zip manifest.json background.js ai-providers.js local-classifier.js claude-provider.js \
+  recency.js recency-sync.js grouping.js \
   popup.html popup.js options.html options.js \
   welcome.html welcome.js privacy.html icons \
   -x "icons/icon.svg"
 ```
 
 Only ship what runs: no `test.mjs`, no `README.md`/`PUBLISHING.md`, no SVG source.
+
+The Web Store rejects a new item whose manifest has a `key`: remove that line from the uploaded copy. The published extension
+then gets another ID, so `install-host` (which derives the ID from `key`) would need the published key to work with it.
 
 ## Store listing requirements
 
@@ -41,9 +45,11 @@ Optional but improves listing: small promo tile 440×280.
   - `storage` — store manual sessions and settings; small manual sessions may use Chrome Sync, while large sessions and automatic recovery stay local.
   - `alarms` (v0.2+) — throttle automatic recovery snapshots after tab-group changes.
   - `idle` (v0.2+) — detect 30 minutes of inactivity for the optional "organize while away" sweep.
+  - `nativeMessaging` (v0.4+) — optional grouping with the user's own local Claude Code CLI, after they install the connector themselves.
+  - `scripting` with optional access to all sites (v0.4+) — optional age labels: sets `document.title` in open tabs. Requested only when the user switches it on.
   - `host_permissions` — communicate securely with user-configured AI APIs (Google Gemini, OpenAI, Groq, local Ollama) strictly when the user chooses cloud AI.
-- **Data usage disclosure**: Tab URLs/titles are processed locally by domain rules or on-device models by default. When the user explicitly configures a third-party AI provider, tab titles and hosts are sent directly over encrypted HTTPS to that provider for categorization. The developer operates no servers and collects no data.
-- **Privacy policy URL**: `https://krashnakant.github.io/group-tabs/privacy.html` — live via GitHub Pages (source: `privacy.html` in this repo, main branch). Paste into the developer-console privacy tab.
+- **Data usage disclosure**: Tab URLs/titles are processed locally by domain rules or on-device models by default. When the user explicitly configures a third-party AI provider, tab titles and hosts are sent directly over encrypted HTTPS to that provider for categorization. With Claude Code, titles, cleaned URLs, group names, hints and custom category names go through the user's local CLI to Anthropic. The developer operates no servers and collects no data.
+- **Privacy policy URL**: `https://krashnakant.github.io/group-tabs/privacy.html` — live via GitHub Pages (source: `privacy.html` in this repo, main branch). Paste into the developer-console privacy tab. That URL belongs to the original project and does not serve this fork's policy: to publish the fork, host its `privacy.html` and use that URL.
 - **Remote code**: declare "No remote code" — true, everything is bundled.
 
 ## Submit

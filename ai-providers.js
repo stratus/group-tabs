@@ -1,5 +1,6 @@
 import { CATEGORIES } from "./grouping.js";
 import { classifyLocalTabs } from "./local-classifier.js";
+import { classifyWithClaude } from "./claude-provider.js";
 
 // Cached base session for Chrome's built-in Prompt API (LanguageModel)
 let baseSession = null;
@@ -33,6 +34,8 @@ export async function getAIConfig() {
       "openaiModel",
       "ollamaEndpoint",
       "ollamaModel",
+      "claudeModel",
+      "aiHints",
       "categories",
     ]),
     chrome.storage.local.get(["aiProviderOverride", "localModelDownloaded", "localModelSize"]),
@@ -47,6 +50,8 @@ export async function getAIConfig() {
     openaiModel: (sync.openaiModel ?? "gpt-4o-mini").trim(),
     ollamaEndpoint: (sync.ollamaEndpoint ?? "http://localhost:11434").trim().replace(/\/+$/, ""),
     ollamaModel: (sync.ollamaModel ?? "llama3.2").trim(),
+    claudeModel: (sync.claudeModel ?? "sonnet").trim(),
+    aiHints: (sync.aiHints ?? "").trim(),
     categories: sync.categories ?? CATEGORIES,
     localModelDownloaded: !!local.localModelDownloaded,
     localModelSize: local.localModelSize ?? "28 MB",
@@ -71,6 +76,8 @@ export async function resolveActiveProvider(config) {
   if (provider === "openai") return openaiApiKey ? "openai" : "none";
   if (provider === "ollama") return ollamaEndpoint ? "ollama" : "none";
   if (provider === "local" || provider === "webgpu") return "local";
+  // only when chosen explicitly: "auto" must not start using a paid subscription by itself
+  if (provider === "claude") return "claude";
 
   // "auto" mode: prioritized order
   if (builtinAvailable) return "builtin";
@@ -82,12 +89,13 @@ export async function resolveActiveProvider(config) {
   return "none";
 }
 
-function buildPrompt(tabs, known, strict) {
+function buildPrompt(tabs, known, strict, hints = "") {
   const list = tabs.map((t) => `${t.id}\t${t.title}\t${new URL(t.url).hostname}`).join("\n");
   const rules = strict
     ? `Categories: ${known.join(", ")}`
     : `Categories: ${known.join(", ")} — pick the best fit; invent a new 1-2 word category ONLY when none fits.`;
-  return `${rules}\n\nTabs (id, title, host):\n${list}\n\nAssign each tab to exactly one category. Return JSON object with a "tabs" array of { id, category } objects.`;
+  const guidance = hints ? `\n\nThe user gave these instructions, follow them:\n${hints}` : "";
+  return `${rules}${guidance}\n\nTabs (id, title, host):\n${list}\n\nAssign each tab to exactly one category. Return JSON object with a "tabs" array of { id, category } objects.`;
 }
 
 function parseAIResponse(jsonText, validIds, known, out) {
@@ -112,7 +120,7 @@ function parseAIResponse(jsonText, validIds, known, out) {
 }
 
 // 1. Chrome Built-in Prompt API (Gemini Nano)
-async function classifyWithBuiltin(tabs, onProgress, known, strict) {
+async function classifyWithBuiltin(tabs, onProgress, known, strict, config) {
   const base = await getBuiltinBaseSession(onProgress);
   if (!base) throw new Error("Built-in AI unavailable on this machine");
   const session = await base.clone();
@@ -141,7 +149,7 @@ async function classifyWithBuiltin(tabs, onProgress, known, strict) {
   for (let i = 0; i < tabs.length; i += 25) {
     onProgress(`AI classifying ${tabs.length} tabs… (${Math.floor(i / 25) + 1}/${batches})`);
     const batch = tabs.slice(i, i + 25);
-    const promptText = buildPrompt(batch, known, strict);
+    const promptText = buildPrompt(batch, known, strict, config.aiHints);
     const raw = await session.prompt(promptText, {
       responseConstraint: schema,
       omitResponseConstraintInput: true,
@@ -165,7 +173,7 @@ async function classifyWithGemini(tabs, onProgress, known, strict, config) {
   for (let i = 0; i < tabs.length; i += 40) {
     onProgress(`Gemini classifying ${tabs.length} tabs… (${Math.floor(i / 40) + 1}/${batches})`);
     const batch = tabs.slice(i, i + 40);
-    const promptText = buildPrompt(batch, known, strict);
+    const promptText = buildPrompt(batch, known, strict, config.aiHints);
 
     const body = {
       contents: [
@@ -218,7 +226,7 @@ async function classifyWithOpenAI(tabs, onProgress, known, strict, config) {
   for (let i = 0; i < tabs.length; i += 40) {
     onProgress(`AI classifying ${tabs.length} tabs… (${Math.floor(i / 40) + 1}/${batches})`);
     const batch = tabs.slice(i, i + 40);
-    const promptText = buildPrompt(batch, known, strict);
+    const promptText = buildPrompt(batch, known, strict, config.aiHints);
 
     const body = {
       model,
@@ -270,7 +278,7 @@ async function classifyWithOllama(tabs, onProgress, known, strict, config) {
   for (let i = 0; i < tabs.length; i += 30) {
     onProgress(`Ollama classifying ${tabs.length} tabs… (${Math.floor(i / 30) + 1}/${batches})`);
     const batch = tabs.slice(i, i + 30);
-    const promptText = buildPrompt(batch, known, strict);
+    const promptText = buildPrompt(batch, known, strict, config.aiHints);
 
     const body = {
       model,
@@ -316,8 +324,11 @@ async function classifyWithLocal(tabs, onProgress, known, strict) {
 }
 
 // Main AI classify coordinator
-export async function classifyTabs(tabs, onProgress) {
+// hints: extra instructions for this run only, on top of the standing ones from Settings.
+// groupTitles: Map of group id -> current title, so Claude can keep names that still fit.
+export async function classifyTabs(tabs, onProgress, { hints = "", groupTitles } = {}) {
   const config = await getAIConfig();
+  config.aiHints = [config.aiHints, hints.trim()].filter(Boolean).join("\n");
   const provider = await resolveActiveProvider(config);
 
   if (provider === "none") {
@@ -333,7 +344,7 @@ export async function classifyTabs(tabs, onProgress) {
   let result;
   switch (provider) {
     case "builtin":
-      result = await classifyWithBuiltin(tabs, onProgress, known, strict);
+      result = await classifyWithBuiltin(tabs, onProgress, known, strict, config);
       break;
     case "gemini":
       result = await classifyWithGemini(tabs, onProgress, known, strict, config);
@@ -346,6 +357,14 @@ export async function classifyTabs(tabs, onProgress) {
       break;
     case "local":
       result = await classifyWithLocal(tabs, onProgress, known, strict);
+      break;
+    case "claude":
+      result = await classifyWithClaude(tabs, onProgress, {
+        model: config.claudeModel,
+        hints: config.aiHints,
+        categories, // undefined unless customized: Claude then designs its own groups
+        groupTitles,
+      });
       break;
     default:
       throw new Error(`Unsupported AI provider: ${provider}`);
@@ -370,7 +389,7 @@ export async function testProviderConnection(provider, testConfig) {
   try {
     let result;
     if (provider === "builtin") {
-      result = await classifyWithBuiltin(sampleTabs, progress, known, false);
+      result = await classifyWithBuiltin(sampleTabs, progress, known, false, {});
     } else if (provider === "gemini") {
       result = await classifyWithGemini(sampleTabs, progress, known, false, testConfig);
     } else if (provider === "openai") {
@@ -379,6 +398,8 @@ export async function testProviderConnection(provider, testConfig) {
       result = await classifyWithOllama(sampleTabs, progress, known, false, testConfig);
     } else if (provider === "local") {
       result = await classifyWithLocal(sampleTabs, progress, known, false);
+    } else if (provider === "claude") {
+      result = await classifyWithClaude(sampleTabs, progress, { model: testConfig.claudeModel, hints: "" });
     } else {
       throw new Error("Invalid provider type");
     }

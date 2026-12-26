@@ -1,12 +1,15 @@
 {
   "name": "group-tabs",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node test.mjs",
+    "test": "node test.mjs && node --test test-claude.mjs",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-exclude='test*.mjs' --test-coverage-lines=80 test.mjs test-claude.mjs",
     "test:e2e": "node test-e2e.mjs",
-    "build:zip": "zip -FS -r group-tabs.zip manifest.json background.js ai-providers.js local-classifier.js grouping.js popup.html popup.js options.html options.js welcome.html welcome.js privacy.html icons -x 'icons/icon.svg'"
+    "test:e2e:claude": "node test-e2e-claude.mjs",
+    "install-host": "node native-host/install.mjs",
+    "build:zip": "zip -FS -r group-tabs.zip manifest.json background.js ai-providers.js local-classifier.js claude-provider.js recency.js recency-sync.js grouping.js popup.html popup.js options.html options.js welcome.html welcome.js privacy.html icons -x 'icons/icon.svg'"
   },
   "devDependencies": {
     "puppeteer": "^25.3.0"

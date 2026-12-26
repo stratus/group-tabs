@@ -1,4 +1,5 @@
 import { CATEGORIES } from "./grouping.js";
+import { SITE_ACCESS } from "./recency-sync.js";
 
 const $ = (id) => document.getElementById(id);
 const send = (message) => chrome.runtime.sendMessage(message);
@@ -23,6 +24,7 @@ function idleSummary(run) {
 
 function updateProviderSections(provider) {
   const isAuto = provider === "auto";
+  $("claudeSection").style.display = provider === "claude" ? "grid" : "none"; // never part of auto
   $("localSection").style.display = isAuto || provider === "local" ? "grid" : "none";
   $("geminiSection").style.display = isAuto || provider === "gemini" ? "grid" : "none";
   $("openaiSection").style.display = isAuto || provider === "openai" ? "grid" : "none";
@@ -55,9 +57,11 @@ async function updateStatus() {
 
 async function load() {
   const [
-    { autoSaveMins = 0, autoGroup = false, idleMode = "off", idleLastRun },
+    { autoSaveMins = 0, autoGroup = false, idleMode = "off", idleLastRun, ageLabels = false, sortByRecency = false },
     {
-      categories = CATEGORIES,
+      categories,
+      claudeModel = "sonnet",
+      aiHints = "",
       aiProvider = "auto",
       geminiApiKey = "",
       geminiModel = "gemini-2.0-flash",
@@ -68,9 +72,11 @@ async function load() {
       ollamaModel = "llama3.2",
     },
   ] = await Promise.all([
-    chrome.storage.local.get(["autoSaveMins", "autoGroup", "idleMode", "idleLastRun"]),
+    chrome.storage.local.get(["autoSaveMins", "autoGroup", "idleMode", "idleLastRun", "ageLabels", "sortByRecency"]),
     chrome.storage.sync.get([
       "categories",
+      "claudeModel",
+      "aiHints",
       "aiProvider",
       "geminiApiKey",
       "geminiModel",
@@ -89,7 +95,12 @@ async function load() {
   $("autoSave").value = value;
   $("autoGroup").checked = autoGroup;
   $("idleMode").value = idleMode;
-  $("categories").value = categories.join(", ");
+  // with Claude an empty field means "design your own groups", so do not show the default list as if it applied
+  $("categories").value = (categories ?? (aiProvider === "claude" ? [] : CATEGORIES)).join(", ");
+  $("aiHints").value = aiHints;
+  $("claudeModel").value = claudeModel;
+  $("sortByRecency").checked = sortByRecency;
+  $("ageLabels").checked = ageLabels && (await chrome.permissions.contains(SITE_ACCESS));
   $("idleLastRun").textContent = idleSummary(idleLastRun);
   $("runIdle").disabled = idleMode === "off";
 
@@ -122,7 +133,30 @@ $("aiProvider").onchange = async (e) => {
   const provider = e.target.value;
   await chrome.storage.sync.set({ aiProvider: provider });
   updateProviderSections(provider);
+  const { categories } = await chrome.storage.sync.get("categories");
+  if (!categories) $("categories").value = provider === "claude" ? "" : CATEGORIES.join(", ");
   await updateStatus();
+};
+
+$("claudeModel").onchange = (e) => chrome.storage.sync.set({ claudeModel: e.target.value });
+// Saved while typing too: closing the tab right after typing sends no change event
+const saveHints = () => chrome.storage.sync.set({ aiHints: $("aiHints").value.trim() });
+let hintsTimer;
+$("aiHints").onchange = saveHints;
+$("aiHints").oninput = () => {
+  clearTimeout(hintsTimer);
+  hintsTimer = setTimeout(saveHints, 500);
+};
+$("sortByRecency").onchange = (e) => chrome.storage.local.set({ sortByRecency: e.target.checked });
+$("ageLabels").onchange = async (e) => {
+  const box = e.target;
+  $("ageLabelsNote").textContent = "";
+  // must be the first await: Chrome only shows the permission prompt in direct response to a click
+  if (box.checked && !(await chrome.permissions.request(SITE_ACCESS).catch(() => false))) {
+    box.checked = false;
+    $("ageLabelsNote").textContent = "Not switched on: Chrome did not get permission to change page titles.";
+  }
+  await chrome.storage.local.set({ ageLabels: box.checked });
 };
 
 document.querySelectorAll(".preset-btn").forEach((btn) => {
@@ -182,6 +216,7 @@ $("testAI").onclick = async () => {
   }
 
   const config = {
+    claudeModel: $("claudeModel").value,
     geminiApiKey: $("geminiApiKey").value.trim(),
     geminiModel: $("geminiModel").value.trim(),
     openaiApiKey: $("openaiApiKey").value.trim(),

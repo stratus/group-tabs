@@ -35,6 +35,8 @@
       select, input, button { min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font: inherit; }
       select { min-width: 170px; padding: 7px 34px 7px 11px; }
       input[type="text"], input[type="password"] { width: 100%; margin-top: 8px; padding: 8px 11px; }
+      textarea { width: 100%; min-height: 96px; margin-top: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--text); font: inherit; resize: vertical; }
+      .note { color: var(--error); font-size: 12px; }
       input[type="checkbox"] { width: 20px; height: 20px; min-height: 20px; accent-color: var(--accent); }
       button { cursor: pointer; padding: 7px 13px; color: var(--accent); font-weight: 700; }
       button:hover:not(:disabled) { border-color: #afb6c2; background: #f0f2f6; }
@@ -98,12 +100,25 @@
         </div>
       </div>
 
+      <h2>Last used</h2>
+      <div class="card">
+        <label class="setting">
+          <span><strong>Sort groups by last use</strong><p>Inside each group, tabs you used most recently come first. Updated every 5 minutes and after AI grouping.</p></span>
+          <input type="checkbox" id="sortByRecency" />
+        </label>
+        <label class="setting">
+          <span><strong>Show age in tab titles</strong><p>Adds when you last looked at a tab, like “4hr - Page title”. Needs access to all sites, because Chrome only lets a page change its own title. Sleeping tabs keep their old label until they wake.</p><span id="ageLabelsNote" class="note" role="status"></span></span>
+          <input type="checkbox" id="ageLabels" />
+        </label>
+      </div>
+
       <h2>AI Provider <span id="aiActiveBadge" class="badge">Auto</span></h2>
       <div class="card">
         <label class="setting">
           <span><strong>Active AI Engine</strong><p>Choose between Chrome's built-in model, fast local offline classification, or cloud APIs.</p></span>
           <select id="aiProvider">
             <option value="auto">Auto (Smart selection)</option>
+            <option value="claude">Claude Code (your local claude CLI)</option>
             <option value="local">Fast Local Classifier (Offline / Zero-Cloud)</option>
             <option value="gemini">Google Gemini API (Free BYOK)</option>
             <option value="openai">OpenAI / Groq / Compatible</option>
@@ -111,6 +126,17 @@
             <option value="builtin">Chrome Built-in Prompt API</option>
           </select>
         </label>
+
+        <!-- Claude Code Settings -->
+        <div id="claudeSection" class="setting">
+          <span>
+            <strong>Claude Code</strong>
+            <p>Runs <code>claude -p</code> on this computer with your existing sign-in, and sorts tabs in all windows, including groups you made by hand. One-time setup: run <code>npm run install-host</code> in the Group Tabs folder.</p>
+          </span>
+          <select id="claudeModel" aria-label="Claude model">
+            <option value="haiku">Haiku (cheapest)</option><option value="sonnet">Sonnet (balanced)</option><option value="opus">Opus (most capable)</option>
+          </select>
+        </div>
 
         <!-- Fast Local Classifier Settings -->
         <div id="localSection" class="setting wide">
@@ -179,8 +205,12 @@
       <h2>Topic Customization</h2>
       <div class="card">
         <label class="setting wide">
-          <span><strong>Category names</strong><p>Comma-separated list of categories the AI model should assign tabs to.</p></span>
+          <span><strong>Category names</strong><p>Comma-separated list of categories the AI model should assign tabs to. With Claude, leave this empty to let it design its own groups.</p></span>
           <input type="text" id="categories" placeholder="Work, Dev, Social, Media, Shopping, News, Docs, Other" />
+        </label>
+        <label class="setting wide">
+          <span><strong>Hints for the AI</strong><p>Tell it how you think about your tabs. Used on every AI run except with the offline classifier. You can add a one-time hint in the popup.</p></span>
+          <textarea id="aiHints" maxlength="2500" placeholder="I work on Atlas (infra) and Beacon (mobile app): keep them apart.&#10;Anything about flights or hotels belongs to the trip it is for.&#10;Put news and videos together in “Later”."></textarea>
         </label>
       </div>
 
