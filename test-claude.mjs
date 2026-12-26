@@ -1,7 +1,7 @@
 // Claude Code grouping, hints, undo, and last-used labels. Run with: npm test
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -397,6 +397,37 @@ test("installer registers every browser found, and uninstall cleans up", () => {
   mkdirSync(dependency, { recursive: true });
   writeFileSync(join(dependency, "claude"), "", { mode: 0o755 });
   assert.equal(findOnPath("claude", `${dependency}:${bin}`), join(bin, "claude"), "npm run puts dependencies first");
+});
+
+test("installer finds the sign-in, also when a shell alias names the default config folder", () => {
+  const home = join(scratch, "home2");
+  const bin = join(scratch, "bin2");
+  for (const dir of [bin, join(home, ".config/chromium")]) mkdirSync(dir, { recursive: true });
+  symlinkSync(process.execPath, join(bin, "node"));
+  const run = (script, configDir) => {
+    writeFileSync(join(bin, "claude"), script, { mode: 0o755 });
+    const lines = [];
+    install({ home, platform: "linux", path: bin, configDir, wrapperDir: scratch, log: (line) => lines.push(line) });
+    const wrapper = readFileSync(join(scratch, "run-host.sh"), "utf8");
+    return [wrapper.match(/CLAUDE_CONFIG_DIR='(.*)'/)?.[1], /not seem to be signed in/.test(lines.join())];
+  };
+  const wrapperFor = (unset, named, configDir) => {
+    const status = (method) => `echo '${JSON.stringify({ loggedIn: Boolean(method), authMethod: method || "none" })}'`;
+    return run(`#!/bin/sh\nif [ -n "$CLAUDE_CONFIG_DIR" ]; then ${status(named)}; else ${status(unset)}; fi\n`, configDir);
+  };
+  const named = join(home, ".claude");
+  assert.deepEqual(wrapperFor("claude.ai", "claude.ai"), [undefined, false]);
+  assert.deepEqual(wrapperFor("api_key", "claude.ai"), [named, false], "a claude.ai sign-in comes first");
+  assert.deepEqual(wrapperFor("", "api_key"), [named, false]);
+  assert.deepEqual(wrapperFor("api_key", ""), [undefined, false]);
+  assert.deepEqual(wrapperFor("", ""), [undefined, true]);
+  assert.deepEqual(wrapperFor("claude.ai", "", "/h/.claude-work"), ["/h/.claude-work", false]);
+  // claude from npm is a node script; project settings must not change the answer
+  const script = `#!/usr/bin/env node
+    const neutral = process.cwd() !== ${JSON.stringify(process.cwd())};
+    console.log(JSON.stringify({ loggedIn: neutral && Boolean(process.env.CLAUDE_CONFIG_DIR), authMethod: "claude.ai" }));`;
+  assert.deepEqual(run(script), [named, false]);
+  assert.deepEqual(run("#!/bin/sh\nexit 1\n"), [undefined, false], "a version without auth status is not signed out");
 });
 
 test("only a non-default Claude config folder is passed on", () => {

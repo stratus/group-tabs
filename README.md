@@ -61,7 +61,7 @@ Good hints say what you are working on and what belongs together:
 
 - **What is sent:** titles, group names, URLs, your hints and any custom category names go to Anthropic through your Claude account. Query strings, fragments and most long token-like parts of the path are removed from URLs first, also from URLs that are recognized inside titles. Site names are always sent. Pinned and incognito tabs are never sent.
 - **Cost:** each run is one `claude -p` request and counts towards your Claude usage. Haiku is the cheapest choice.
-- **Run `npm run install-host` again** if you move this folder, or if `node` or `claude` moves. `npm run install-host -- --uninstall` removes it.
+- **Run `npm run install-host` again** if you move this folder, if `node` or `claude` moves, or if **Test AI Connection** says that Claude is not logged in although it works in your terminal. `npm run install-host -- --uninstall` removes it.
 
 ## Last-used labels
 

@@ -76,7 +76,9 @@ labelled as data, one JSON object per line.
 `native-host/run-host.sh` (generated, gitignored) and a host manifest in `NativeMessagingHosts/` of each
 installed Chromium browser. Chrome starts hosts with a minimal `PATH`, so the wrapper contains the
 absolute paths of `node` and `claude` *as found on PATH* (not resolved through symlinks: Homebrew's real
-path changes on each upgrade). macOS and Linux only. `--uninstall` removes the manifests.
+path changes on each upgrade). It also contains `CLAUDE_CONFIG_DIR` if that is needed to find the sign-in:
+Claude Code keeps it under another key when the variable is set, even to the default folder, as some shell
+aliases do. The installer asks `claude auth status` both ways and prefers a claude.ai sign-in. macOS and Linux only. `--uninstall` removes the manifests.
 
 ### 2. Hints
 
