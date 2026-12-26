@@ -142,12 +142,23 @@ aliases do. The installer asks `claude auth status` both ways and prefers a clau
 - **When:** every 5 minutes (alarm `recency`), after an AI run started from the popup, when a setting is switched on, and when site access is granted.
   Focusing a tab removes its label at once but does not reorder, so tabs do not jump on click.
 - Two independent settings in `storage.local`, both off by default: `ageLabels`, `sortByRecency`.
-  Switching `ageLabels` off removes all labels; a sleeping tab loses its label when it is next focused. For that
+  Switching `ageLabels` off removes all labels; sleeping tabs are woken once more for that, and a frozen tab loses its label when it is next focused. For that
   reason site access is kept. Pinned tabs have no label.
 - Labels are stripped from titles before any classification.
 - Stamps are pruned to live tabs on every write and follow a tab whose ID is replaced (`tabs.onReplaced`).
 
-**Known limits:** Chrome cannot run scripts in discarded (Memory Saver) or frozen tabs, so their label
+- **Sleeping tabs** (`discarded`, or `status: "unloaded"` after a browser restart) cannot run scripts. After each refresh,
+  `wakeSleeping()` starts a run if labels are on, the last full run (`storage.local.lastWake`) is 24 h ago and the browser is
+  online. It takes the sleeping tabs with an outdated label, three at a time: `tabs.reload`, wait for `complete` (20 s at most),
+  label, restore the title the tab had (the page may say “Loading…” by now), `tabs.discard`. The title is not restored on
+  another origin, which must not learn it, nor after a failed load, when it is the
+  title of Chrome's error page: `storage.local.lostTitles` has the URLs where no script could run, and a title that is part of
+  the URL is never kept.
+  A tab the user visits meanwhile is left open. Tabs already tried are kept in `storage.session.woken`, so a run that was cut short goes on at the next refresh.
+  Auto-grouping ignores tabs while they are being woken (`isWaking`). Switching labels off sets
+  `storage.local.unlabel` and wakes the labelled ones once to clean up; the alarm stays until that is finished.
+
+**Known limits:** the label of a sleeping tab can be a day old. Chrome cannot run scripts in frozen tabs, so their label
 stays at its last value until they wake; their position is still correct. Chrome Web Store and other
 browser pages cannot be labelled. Scripts are injected per tab in parallel with a 5 s timeout, so one stuck page
 cannot block the rest. Browser history can record a labelled title.

@@ -17,7 +17,7 @@
 </head>
 <body>
   <h1>Group Tabs privacy policy</h1>
-  <p class="updated">Last updated: December 24, 2026</p>
+  <p class="updated">Last updated: December 26, 2026</p>
 
   <p class="summary"><strong>No Group Tabs server, telemetry, or user accounts.</strong> Tab organization runs entirely on your device by default. If you optionally configure a third-party AI provider (e.g. Claude Code, Google Gemini or OpenAI), tab titles and addresses are sent directly to that provider solely for categorization.</p>
 
@@ -32,14 +32,14 @@
   <p><strong>Optional Cloud AI (BYOK):</strong> If you explicitly choose to configure an API key for Google Gemini, OpenAI, Groq, or OpenRouter, tab titles and hostnames are transmitted directly to that provider's API over encrypted HTTPS solely to generate topic category assignments. The extension developer operates no intermediate servers and collects no data.</p>
   <p><strong>Optional Claude Code:</strong> If you install the connector and choose Claude Code, the extension passes tab titles, group names, your hints, any custom category names, and web addresses to the <code>claude</code> program on your computer, which sends them to Anthropic under your own account. Query strings, fragments, credentials and most long token-like parts of the path are removed from addresses first, also from addresses that are recognized inside titles. The site name is always sent. Pinned and incognito tabs are never included.</p>
   <p><strong>Hints:</strong> Hints you write are sent to whichever AI provider you chose, together with the tabs.</p>
-  <p><strong>Optional age labels:</strong> If you switch on “Show age in tab titles”, the extension asks for access to all sites and runs a small script in open pages that only changes the page title and adds a marker to the page. It does not read page content. Each site, and any analytics it uses, can see the label and the marker (<code>data-group-tabs-age</code>) in its own page, and your browser history may record the label. Switching the labels off keeps the site access, so that sleeping tabs can still lose their label when they wake; you can withdraw it on the extension's page in <code>chrome://extensions</code>.</p>
+  <p><strong>Optional age labels:</strong> If you switch on “Show age in tab titles”, the extension asks for access to all sites and runs a small script in open pages that only changes the page title and adds a marker to the page. It does not read page content. Each site, and any analytics it uses, can see the label and the marker (<code>data-group-tabs-age</code>) in its own page, and your browser history may record the label. Only a loaded page can change its title, so once a day the extension briefly loads sleeping tabs that need a new label. Those sites see an ordinary visit from your browser, with your cookies, also while you are away. A visit can redirect the tab or sign you out, and a page that acts when it loads, such as a download or sign-out page, acts again. Switching the labels off loads labelled sleeping tabs once more to remove them, and keeps the site access; you can withdraw it on the extension's page in <code>chrome://extensions</code>.</p>
 
   <h2>What is stored</h2>
   <ul>
     <li><strong>Manual saved sessions:</strong> group names, colors, and tab URLs are stored with <code>chrome.storage.sync</code> when the saved data fits Chrome's sync quota. Larger sessions stay in <code>chrome.storage.local</code> on this device.</li>
     <li><strong>Automatic recovery snapshots:</strong> the latest three snapshots stay in <code>chrome.storage.local</code> on this device and are not synced.</li>
     <li><strong>Settings:</strong> automation settings stay on this device. Preferred AI topic names and AI hints may use Chrome Sync.</li>
-    <li><strong>Last-used times and undo data:</strong> kept in memory for the browser session only.</li>
+    <li><strong>Last-used times and undo data:</strong> kept in memory for the browser session only. With age labels on, the time of the last daily update of sleeping tabs, and the addresses of tabs that failed to load in it, are stored on this device.</li>
   </ul>
   <p>Chrome Sync is a browser service governed by your Chrome account and Google settings. Group Tabs does not operate that service.</p>
 

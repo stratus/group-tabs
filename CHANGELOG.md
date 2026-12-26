@@ -2,6 +2,12 @@
 
 All notable changes to Group Tabs are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- Age labels now also reach sleeping tabs, including those restored at startup and not opened since. Once a day they are loaded briefly, three at a time, labelled, and put back to sleep. They keep their title, unless the site redirects to another one or cannot be reached. Switching labels off removes theirs the same way.
+
 ## [0.4.0] - 2026-12-24
 
 ### Added

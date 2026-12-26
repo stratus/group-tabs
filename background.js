@@ -1,6 +1,6 @@
 import { bareName, byDomain, domainName, formatTitle, groupAction, CATEGORIES } from "./grouping.js";
 import { classifyTabs, getAIConfig, resolveActiveProvider, testProviderConnection } from "./ai-providers.js";
-import { inSplit, startRecency, syncRecency, withTabStrip } from "./recency-sync.js";
+import { inSplit, isWaking, startRecency, syncRecency, withTabStrip } from "./recency-sync.js";
 import { stripAge } from "./recency.js";
 
 const COLORS = ["blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange", "grey"];
@@ -76,7 +76,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 // --- Auto-group: new ungrouped http tabs join/create a domain group as they load ---
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (!hasTabGroups) return;
-  if (info.status !== "complete") return;
+  if (info.status !== "complete" || isWaking(tabId)) return;
   if (tab.pinned || (tab.groupId !== undefined && tab.groupId !== TAB_GROUP_ID_NONE)) return;
   const name = domainName(tab.url ?? "");
   if (!name) return;

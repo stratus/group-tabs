@@ -33,7 +33,7 @@ const event = () => {
 };
 let state;
 function reset() {
-  state = { tabs: [], groups: new Map(), nextGroup: 100, focusedWindow: 1, siteAccess: true, scripts: [], alarms: new Map(), native: null, requests: [] };
+  state = { tabs: [], groups: new Map(), nextGroup: 100, focusedWindow: 1, siteAccess: true, scripts: [], titles: [], reloads: [], awake: 0, alarms: new Map(), native: null, requests: [] };
   areas.local.clear();
   areas.session.clear();
   areas.sync.clear();
@@ -55,6 +55,7 @@ const byId = (id) => {
   if (!tab) throw new Error(`No tab with id: ${id}`);
   return tab;
 };
+const isAsleep = (tab) => tab.discarded || tab.status === "unloaded";
 const dropEmptyGroups = () => {
   for (const id of state.groups.keys()) if (!state.tabs.some((t) => t.groupId === id)) state.groups.delete(id);
 };
@@ -116,8 +117,8 @@ function fakePage(title) {
   };
 }
 function inject(page, func, args) {
-  const run = new Function("globalThis", "document", "MutationObserver", `return (${func}).apply(null, arguments[3])`);
-  return run(page.world, page, FakeObserver, args);
+  const run = new Function("globalThis", "document", "MutationObserver", "location", `return (${func}).apply(null, arguments[4])`);
+  return run(page.world, page, FakeObserver, { origin: page.origin }, args ?? []);
 }
 
 const events = Object.fromEntries(
@@ -183,6 +184,22 @@ globalThis.chrome = {
       }
       dropEmptyGroups();
     },
+    async reload(id) {
+      const tab = byId(id);
+      state.reloads.push(id);
+      state.awake = Math.max(state.awake, state.tabs.filter((t) => t.status === "loading").length + 1);
+      Object.assign(tab, { discarded: false, status: "loading", dom: undefined });
+      setTimeout(async () => {
+        await state.onLoad?.(tab);
+        Object.assign(tab, { status: "complete", title: tab.unreachable ? tab.errorTitle ?? new URL(tab.url).hostname : tab.pageTitle ?? stripAge(tab.title) });
+        events.onUpdated.emit(id, { status: "complete" }, view(tab));
+      }, 5);
+    },
+    async discard(id) {
+      const tab = byId(id);
+      if (state.noDiscard) throw new Error("Cannot discard tab");
+      if (!tab.active) Object.assign(tab, { discarded: true, status: "unloaded", dom: undefined });
+    },
     async move(ids, { windowId, index }) {
       [ids].flat().forEach((id, i) => {
         const tab = byId(id);
@@ -203,11 +220,15 @@ globalThis.chrome = {
   scripting: {
     async executeScript({ target, func, args }) {
       const tab = byId(target.tabId);
-      if (tab.broken) throw new Error("Cannot access contents of the page");
+      if (tab.broken || tab.unreachable || isAsleep(tab)) throw new Error("Cannot access contents of the page");
       tab.dom ??= fakePage(tab.title);
-      inject(tab.dom, func, args);
+      tab.dom.origin = new URL(tab.url).origin;
+      const result = inject(tab.dom, func, args);
       tab.title = tab.dom.title;
       state.scripts.push(tab.id);
+      state.titles.push([tab.dom.origin, tab.title]);
+      await state.onScript?.(tab);
+      return [{ result }];
     },
   },
   permissions: { contains: async () => state.siteAccess, onAdded: events.onPermission },
@@ -793,6 +814,7 @@ test("the alarm labels tabs and sorts inside groups only", async () => {
   addTab(6, { lastAccessed: now - DAY, broken: true });
   addTab(7, { lastAccessed: now - DAY, pinned: true });
   addGroup(50, "G", [2, 3, 4]);
+  await areas.local.set({ lastWake: now }); // sleeping tabs have their own tests
   await areas.local.set({ ageLabels: true, sortByRecency: true });
   await events.onAlarm.emit({ name: "recency" });
   assert.equal(layout(), "1 4:G 3:G 2:G 5 6 7");
@@ -806,7 +828,167 @@ test("the alarm labels tabs and sorts inside groups only", async () => {
 
   await areas.local.set({ ageLabels: false, sortByRecency: false });
   assert.ok(state.tabs.every((t) => !hasAge(t.title)), "switching off removes all labels");
-  assert.equal(state.alarms.size, 0);
+  await until(() => state.alarms.size === 0);
+});
+
+const until = async (check) => {
+  for (let i = 0; i < 500 && !(await check()); i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(await check(), "timed out");
+};
+const lastWake = async () => (await areas.local.get("lastWake")).lastWake;
+
+test("sleeping tabs are woken once a day for their label, a few at a time, and sleep again", async () => {
+  const now = Date.now();
+  const old = { lastAccessed: now - 11 * 24 * HOUR - MINUTE };
+  await areas.local.set({ autoGroup: true });
+  addTab(1, { active: true });
+  addTab(2, { ...old, status: "unloaded" }); // restored with the browser, never opened
+  addTab(3, { ...old, discarded: true, title: "9d - Trip", pageTitle: "Sign in" });
+  for (const id of [4, 5, 6]) addTab(id, { ...old, status: "unloaded" });
+  addTab(7, { ...old, status: "unloaded", pinned: true });
+  addTab(8, { ...old, status: "unloaded", incognito: true });
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  assert.deepEqual(state.reloads.toSorted(), [2, 3, 4, 5, 6]);
+  assert.ok(state.awake <= 3, `${state.awake} at once`);
+  assert.deepEqual([2, 3, 4].map((id) => byId(id).title), ["11d - Tab 2", "11d - Trip", "11d - Tab 4"], "each keeps the title it had");
+  assert.ok(state.tabs.filter((t) => t.id > 1).every(isAsleep));
+  assert.equal(state.groups.size, 0, "auto-grouping ignores tabs that were only woken for a label");
+
+  byId(2).lastAccessed -= 24 * HOUR;
+  await events.onAlarm.emit({ name: "recency" });
+  await settle();
+  assert.equal(state.reloads.length, 5, "not twice on one day");
+  await areas.local.set({ lastWake: now - 25 * HOUR });
+  await events.onAlarm.emit({ name: "recency" });
+  await until(async () => (await lastWake()) > now - HOUR);
+  assert.deepEqual(state.reloads.slice(5), [2], "only the label that changed");
+  assert.equal(byId(2).title, "12d - Tab 2");
+
+  await areas.local.set({ ageLabels: false });
+  await until(() => state.tabs.every((t) => !hasAge(t.title)) && state.tabs.filter((t) => t.id > 1).every(isAsleep));
+  assert.equal(await lastWake(), undefined, "switching on again labels them at once");
+});
+
+test("a sleeping tab that the user opens while it is woken is theirs", async () => {
+  addTab(1, { active: true });
+  addTab(2, { lastAccessed: Date.now() - 2 * HOUR, status: "unloaded" });
+  state.onLoad = async (tab) => {
+    byId(1).active = false;
+    tab.active = true;
+    await events.onActivated.emit({ tabId: 2 });
+  };
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  assert.deepEqual([isAsleep(byId(2)), byId(2).title], [false, "Tab 2"]);
+});
+
+test("a wake run that was cut short goes on without the tabs it already tried", async () => {
+  addTab(1, { lastAccessed: Date.now() - 2 * HOUR, status: "unloaded" });
+  addTab(2, { lastAccessed: Date.now() - 2 * HOUR, status: "unloaded" });
+  await areas.session.set({ woken: [1] });
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  assert.deepEqual(state.reloads, [2]);
+  assert.equal((await areas.session.get("woken")).woken, undefined);
+});
+
+test("sleeping tabs are left alone while offline", async () => {
+  addTab(1, { lastAccessed: Date.now() - 2 * HOUR, status: "unloaded" });
+  Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  try {
+    await areas.local.set({ ageLabels: true });
+    await settle();
+    assert.deepEqual([state.reloads, await lastWake()], [[], undefined]);
+  } finally {
+    delete navigator.onLine;
+  }
+  await events.onAlarm.emit({ name: "recency" });
+  await until(lastWake);
+  assert.equal(byId(1).title, "2hr - Tab 1");
+});
+
+const sleeper = (id, props = {}) => addTab(id, { lastAccessed: Date.now() - 2 * HOUR - MINUTE, status: "unloaded", ...props });
+const wakeAgain = async () => {
+  await areas.local.remove("lastWake");
+  await events.onAlarm.emit({ name: "recency" });
+  await until(lastWake);
+};
+
+test("a page that failed to load does not lose its real title for good", async () => {
+  sleeper(1, { title: "Quarterly report", pageTitle: "Quarterly report", unreachable: true });
+  sleeper(2, { title: "Budget", pageTitle: "Budget", unreachable: true, errorTitle: "Privacy error" });
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  assert.deepEqual([byId(1).title, byId(2).title], ["site1.example", "Privacy error"], "Chrome's error pages");
+  byId(1).unreachable = byId(2).unreachable = false;
+  await wakeAgain();
+  assert.deepEqual([byId(1).title, byId(2).title], ["2hr - Quarterly report", "2hr - Budget"]);
+  assert.deepEqual((await areas.local.get("lostTitles")).lostTitles, []);
+});
+
+test("the old title does not reach another site the tab is redirected to", async () => {
+  sleeper(1, { title: "Layoff plan - Mail", pageTitle: "Sign in" });
+  state.onLoad = async (tab) => { tab.url = "https://login.example/"; };
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  assert.equal(byId(1).title, "2hr - Sign in");
+  assert.ok(state.titles.length && state.titles.every(([origin, title]) => origin === "https://login.example" && !title.includes("Layoff")));
+});
+
+test("removing labels from sleeping tabs is finished later if it is cut short", async () => {
+  sleeper(1);
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  Object.defineProperty(navigator, "onLine", { value: false, configurable: true });
+  try {
+    await areas.local.set({ ageLabels: false });
+    await settle();
+    assert.equal(byId(1).title, "2hr - Tab 1");
+    assert.equal(state.alarms.size, 1, "it will be tried again");
+  } finally {
+    delete navigator.onLine;
+  }
+  await events.onAlarm.emit({ name: "recency" });
+  await until(() => state.alarms.size === 0);
+  assert.deepEqual([byId(1).title, isAsleep(byId(1))], ["Tab 1", true]);
+});
+
+test("labels switched off while a tab is woken leave none behind, even if Chrome keeps it awake", async () => {
+  sleeper(1);
+  state.noDiscard = true;
+  let off;
+  state.onLoad = async () => { off ??= areas.local.set({ ageLabels: false }); };
+  await areas.local.set({ ageLabels: true });
+  await until(() => off && state.alarms.size === 0);
+  assert.equal(byId(1).title, "Tab 1");
+});
+
+test("a tab opened just as its old title is put back shows the page's own title", async () => {
+  addTab(1, { active: true });
+  sleeper(2, { title: "Old name", pageTitle: "Fresh name" });
+  state.onScript = async (tab) => {
+    if (tab.active || !tab.title.endsWith("Old name")) return;
+    byId(1).active = false;
+    tab.active = true;
+    await events.onActivated.emit({ tabId: 2 });
+  };
+  await areas.local.set({ ageLabels: true });
+  await until(lastWake);
+  assert.deepEqual([byId(2).title, isAsleep(byId(2))], ["Fresh name", false]);
+});
+
+test("tabs being woken are on record, and withdrawing site access stops the run", async () => {
+  for (const id of [1, 2, 3, 4, 5]) sleeper(id);
+  let onRecord;
+  state.onLoad = async () => {
+    onRecord ??= (await areas.session.get("woken")).woken;
+    state.siteAccess = false;
+  };
+  await areas.local.set({ ageLabels: true });
+  await until(() => state.reloads.length === 3 && state.tabs.filter((t) => state.reloads.includes(t.id)).every(isAsleep));
+  await settle();
+  assert.deepEqual([onRecord, state.reloads, await lastWake()], [[1, 2, 3], [1, 2, 3], undefined]);
 });
 
 test("without site access tabs are still sorted, but not labelled", async () => {

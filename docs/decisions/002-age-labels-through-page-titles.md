@@ -28,8 +28,12 @@ Rejected:
 
 ## Consequences
 
-- Sleeping (discarded or frozen) tabs keep an old label until they wake.
+- Sleeping tabs (discarded, or restored at startup and never opened) have no page to change. Since 2026-12-26 they are loaded
+  once a day, labelled and discarded again. The user chose this over a button and over leaving them unlabelled: after a restart
+  most tabs are asleep, and those are the oldest ones. The price is a daily visit to each of these sites, with
+  the user's logins: it can redirect the tab, sign the user out, or repeat what a page does when it loads.
+- Frozen tabs keep an old label until they wake.
 - Browser pages and the Chrome Web Store cannot be labelled. Pinned tabs are not labelled.
-- Switching labels off keeps the site access, so that sleeping tabs can lose their label when they wake.
+- Switching labels off keeps the site access, so that sleeping and frozen tabs can lose their label too.
 - Web pages can see the label in their own title, and browser history can record it.
 - Pages that keep resetting their title win: the script gives up after 20 rewrites in 10 seconds.

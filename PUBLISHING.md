@@ -46,7 +46,7 @@ Optional but improves listing: small promo tile 440×280.
   - `alarms` (v0.2+) — throttle automatic recovery snapshots after tab-group changes.
   - `idle` (v0.2+) — detect 30 minutes of inactivity for the optional "organize while away" sweep.
   - `nativeMessaging` (v0.4+) — optional grouping with the user's own local Claude Code CLI, after they install the connector themselves.
-  - `scripting` with optional access to all sites (v0.4+) — optional age labels: sets `document.title` in open tabs. Requested only when the user switches it on.
+  - `scripting` with optional access to all sites (v0.4+) — optional age labels: sets `document.title` in open tabs, and once a day loads sleeping tabs briefly to update theirs. Requested only when the user switches it on.
   - `host_permissions` — communicate securely with user-configured AI APIs (Google Gemini, OpenAI, Groq, local Ollama) strictly when the user chooses cloud AI.
 - **Data usage disclosure**: Tab URLs/titles are processed locally by domain rules or on-device models by default. When the user explicitly configures a third-party AI provider, tab titles and hosts are sent directly over encrypted HTTPS to that provider for categorization. With Claude Code, titles, cleaned URLs, group names, hints and custom category names go through the user's local CLI to Anthropic. The developer operates no servers and collects no data.
 - **Privacy policy URL**: `https://krashnakant.github.io/group-tabs/privacy.html` — live via GitHub Pages (source: `privacy.html` in this repo, main branch). Paste into the developer-console privacy tab. That URL belongs to the original project and does not serve this fork's policy: to publish the fork, host its `privacy.html` and use that URL.

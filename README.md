@@ -66,9 +66,13 @@ Good hints say what you are working on and what belongs together:
 ## Last-used labels
 
 Labels are refreshed every 5 minutes and need access to all sites, because Chrome lets only a page change its own title.
-Tabs that Chrome has put to sleep keep their old label until they wake, but are still sorted correctly.
+A sleeping tab (put to sleep by Chrome, or restored at startup and not opened since) has no page that could change its title.
+So once a day, while you are online, Group Tabs loads these tabs three at a time, labels them, and puts them back to sleep. That
+visits the sites with your logins: a site may sign you out or redirect the tab, and a page that acts when it loads, such as a
+download or sign-out page, acts again. A site that cannot be reached, for example without your VPN, leaves its address or an
+error as the tab's title until it loads again. In between, labels of sleeping tabs can be up to a day old, but the tabs are sorted correctly.
 Pinned tabs get no label. Groups that contain a split view are not sorted.
-Switching labels off removes them but keeps the site access, so that sleeping tabs can lose theirs when they wake.
+Switching labels off removes them but keeps the site access, so that sleeping tabs can lose theirs too: they are loaded once more for that.
 The sites you visit can see the label in their own page's title, and a page's entry in your browser history may include it.
 
 ## Test

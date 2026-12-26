@@ -41,6 +41,7 @@ last-verified: never in a real browser (unit and integration tests pass, 2026-12
 | No answer in 4 minutes | Nothing changes; the popup reports the timeout |
 | Tab closed, pinned or navigated during the run | That tab is skipped |
 | AI button clicked again during a run | Refused with an explanation |
+| Tab asleep when labels are switched on | It is loaded briefly, labelled and put back to sleep; repeated at most once a day |
 | Permission for age labels refused | The setting switches back off and says why; sorting still works |
 
 Related: [AD 001](../decisions/001-native-messaging-for-claude-code.md), [AD 002](../decisions/002-age-labels-through-page-titles.md)
